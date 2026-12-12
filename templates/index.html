@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ORXAN USTA — Avtomatik IPTV M3U Sistemi</title>
+    <style>
+        body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f1f5f9; margin: 0; padding: 14px; }
+        .container { max-width: 820px; margin: 0 auto; }
+        .card { background: #1e293b; border-radius: 12px; padding: 16px; margin-bottom: 16px; border: 1px solid #334155; }
+        h1, h2, h3 { margin-top: 0; color: #38bdf8; }
+        input, button { width: 100%; box-sizing: border-box; padding: 11px; margin-top: 8px; border-radius: 8px; border: 1px solid #475569; font-size: 15px; }
+        input { background: #0f172a; color: #fff; }
+        button { background: #0284c7; color: #fff; border: none; font-weight: bold; cursor: pointer; }
+        button:hover { background: #0369a1; }
+        .btn-green { background: #16a34a; }
+        .btn-red { background: #dc2626; padding: 6px 10px; width: auto; font-size: 13px; }
+        .btn-small { padding: 7px 12px; width: auto; font-size: 13px; }
+        .badge-ok { background: #15803d; color: #fff; padding: 3px 8px; border-radius: 6px; font-size: 12px; }
+        .badge-bad { background: #b91c1c; color: #fff; padding: 3px 8px; border-radius: 6px; font-size: 12px; }
+        .link-box { background: #0f172a; padding: 12px; border-radius: 8px; word-break: break-all; border: 1px dashed #38bdf8; color: #7dd3fc; font-weight: bold; }
+        .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid #334155; padding: 10px 0; }
+        .flash { padding: 10px; border-radius: 8px; margin-bottom: 12px; background: #0369a1; }
+        pre { white-space: pre-wrap; background: #0f172a; padding: 10px; border-radius: 8px; font-size: 13px; color: #cbd5e1; }
+    </style>
+</head>
+<body>
+<div class="container">
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}
+        {% for msg in messages %}
+          <div class="flash">{{ msg }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    {% if login_mode %}
+    <div class="card" style="max-width: 380px; margin: 60px auto;">
+        <h2>🔐 Admin Girişi</h2>
+        <form method="POST">
+            <input type="password" name="password" placeholder="Şifrəni daxil edin" required>
+            <button type="submit">Daxil ol</button>
+        </form>
+    </div>
+    {% else %}
+
+    <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+            <h2>📡 ORXAN USTA IPTV Panel</h2>
+            <a href="/logout" style="color:#f87171; text-decoration:none; font-size:14px;">Çıxış</a>
+        </div>
+        <p style="margin:6px 0; font-size:14px; color:#94a3b8;">Hazır M3U Playlist Linkiniz (IPTV pleyerə bu linki əlavə edin):</p>
+        <div class="link-box" id="m3uUrl">{{ m3u_link }}</div>
+        <div style="display:flex; gap:8px; margin-top:10px;">
+            <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('m3uUrl').innerText); alert('Link kopyalandı!');">📋 Linki Kopyala</button>
+            <form method="POST" action="/sync_now" style="width:100%; margin:0;">
+                <button type="submit" class="btn-green">🔄 İndi Yenilə və Yoxla</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- MƏNBƏ ƏLAVƏ ET -->
+    <div class="card">
+        <h3>🌐 1. Avtomatik Mənbə Əlavə Et (Sayt və ya M3U Linki)</h3>
+        <form method="POST" action="/add_source">
+            <input type="text" name="name" placeholder="Mənbənin adı (məs: CanlıTV Portalı və ya GitHub M3U)" required>
+            <input type="url" name="url" placeholder="https://tv.canlitvvolo.com və ya .m3u linki" required>
+            <button type="submit">+ Mənbəni Yadda Saxla</button>
+        </form>
+
+        <div style="margin-top:14px;">
+            {% for s in sources %}
+            <div class="row">
+                <div style="overflow:hidden;">
+                    <strong>{{ s.name }}</strong> <small style="color:#94a3b8;">(Tapılan: {{ s.found_count }} | Son: {{ s.last_checked }})</small><br>
+                    <small style="color:#64748b; word-break:break-all;">{{ s.url }}</small>
+                </div>
+                <form method="POST" action="/delete_source/{{ s.id }}" style="margin:0;">
+                    <button type="submit" class="btn-red">Sil</button>
+                </form>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <!-- ƏL İLƏ KANAL ƏLAVƏ ET -->
+    <div class="card">
+        <h3>➕ 2. Əl ilə Kanal (.m3u8) Əlavə Et</h3>
+        <form method="POST" action="/add_channel">
+            <input type="text" name="name" placeholder="Kanalın adı (məs: İctimai TV)" required>
+            <input type="url" name="stream_url" placeholder="https://.../playlist.m3u8" required>
+            <input type="text" name="group_title" placeholder="Kateqoriya (məs: Azərbaycan, İdman, Türk)">
+            <input type="url" name="logo" placeholder="Loqo linki (istəyə bağlı)">
+            <button type="submit">+ Kanalı Əlavə Et</button>
+        </form>
+    </div>
+
+    <!-- KANALLAR SİYAHISI -->
+    <div class="card">
+        <h3>📺 Bütün Kanallar ({{ channels|length }})</h3>
+        {% for ch in channels %}
+        <div style="border-bottom:1px solid #334155; padding:10px 0;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                    <strong>{{ ch.name }}</strong>
+                    {% if ch.is_working %}
+                        <span class="badge-ok">İşləyir</span>
+                    {% else %}
+                        <span class="badge-bad">İşləmir</span>
+                    {% endif %}
+                    <small style="color:#94a3b8;">[{{ ch.group_title }} • {{ ch.source_origin }}]</small>
+                </div>
+                <form method="POST" action="/delete_channel/{{ ch.id }}" style="margin:0;">
+                    <button type="submit" class="btn-red">Sil</button>
+                </form>
+            </div>
+            <form method="POST" action="/edit_channel/{{ ch.id }}" style="display:flex; gap:6px; margin-top:6px;">
+                <input type="hidden" name="name" value="{{ ch.name }}">
+                <input type="hidden" name="group_title" value="{{ ch.group_title }}">
+                <input type="url" name="stream_url" value="{{ ch.stream_url }}" style="margin:0; padding:7px; font-size:13px;">
+                <button type="submit" class="btn-small" style="margin:0;">Yadda saxla</button>
+            </form>
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- SON HESABATLAR -->
+    <div class="card">
+        <h3>📋 Son Yenilənmə Hesabatları</h3>
+        {% for log in logs %}
+            <pre>{{ log.summary }}</pre>
+        {% endfor %}
+    </div>
+
+    {% endif %}
+</div>
+</body>
+</html>
