@@ -334,10 +334,10 @@ def run_full_sync(trigger_type="Avtomatik (3 saatlıq)"):
                     if ch in broken_list:
                         broken_list.remove(ch)
 
-        # 3. Bazada olmayan bütün yeni URL-ləri filtrsiz bazaya əlavə et
+        # 3. Bazada olmayan bütün yeni URL-ləri əlavə et və eyni zamanda yoxla
         existing_urls = {(c.stream_url or "").strip() for c in Channel.query.all()}
         seen_batch_urls = set()
-        newly_added_list = []
+        candidate_new_items = []
 
         for item in all_fetched_items:
             u = item["url"]
@@ -345,22 +345,31 @@ def run_full_sync(trigger_type="Avtomatik (3 saatlıq)"):
                 continue
             seen_batch_urls.add(u)
             n_name = normalize_name(item["name"]) or re.sub(r"[^a-z0-9]", "", item["name"].lower())[:120]
+            candidate_new_items.append((n_name, item))
 
+        new_url_status = check_urls_parallel([item["url"] for _, item in candidate_new_items[:MAX_NEW_STREAM_CHECKS]])
+        newly_added_list = []
+        unverified_new_list = []
+
+        for n_name, item in candidate_new_items:
+            is_ok = new_url_status.get(item["url"], None)
             new_ch = Channel(
                 name=item["name"],
                 norm_name=n_name,
                 group_title=item["group"] or "Ümumi",
                 logo=item["logo"] or "",
-                stream_url=u,
+                stream_url=item["url"],
                 source_origin=item["origin"],
                 is_manual=False,
                 is_working=True,
                 last_checked=now_str
             )
             db.session.add(new_ch)
-            existing_urls.add(u)
-            newly_added_list.append((item["name"], u))
+            existing_urls.add(item["url"])
+            newly_added_list.append((item["name"], item["url"]))
             working_list.append(new_ch)
+            if is_ok is False:
+                unverified_new_list.append((item["name"], item["url"]))
 
         db.session.commit()
 
@@ -368,8 +377,9 @@ def run_full_sync(trigger_type="Avtomatik (3 saatlıq)"):
         report_lines = [
             "📡 IPTV YENİLƏNMƏ HESABATI",
             f"🕒 Vaxt: {now_str} ({trigger_type})",
-            f"✅ İşləyən kanallar: {len(working_list)}",
-            f"❌ İşləməyən kanallar: {len(broken_list)}",
+            f"✅ Pleylistdəki ümumi kanallar: {len(working_list)}",
+            f"❌ Köhnə işləməyən kanallar: {len(broken_list)}",
+            f"⚠️ Cavab verməyən yeni linklər: {len(unverified_new_list)}",
             f"🔄 Bərpa olunanlar: {len(recovered_list)}",
             f"🆕 Yeni əlavə olunanlar: {len(newly_added_list)}",
             ""
@@ -387,8 +397,14 @@ def run_full_sync(trigger_type="Avtomatik (3 saatlıq)"):
                 report_lines.append(f"• {cname}\n  {curl}")
             report_lines.append("")
 
+        if unverified_new_list:
+            report_lines.append("⚠️ YOXLAŞDA CAVAB VERMƏYƏN YENİ LİNKLƏR (PLEYLİSTƏ DAXİL EDİLİB):")
+            for cname, curl in unverified_new_list[:40]:
+                report_lines.append(f"• {cname}\n  {curl}")
+            report_lines.append("")
+
         if broken_list:
-            report_lines.append("❌ HƏLƏ DƏ İŞLƏMƏYƏN KANALLAR:")
+            report_lines.append("❌ HƏLƏ DƏ İŞLƏMƏYƏN KÖHNƏ KANALLAR:")
             for bch in broken_list[:40]:
                 report_lines.append(f"• {bch.name}")
             report_lines.append("")
