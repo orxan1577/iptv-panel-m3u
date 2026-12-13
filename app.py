@@ -1,5 +1,6 @@
 import os
 import re
+import threading
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone, timedelta
@@ -401,9 +402,21 @@ def run_full_sync(trigger_type="Avtomatik (3 saatlıq)"):
         send_telegram_message(full_report)
 
 
+sync_lock = threading.Lock()
+
+
+def _background_sync(trigger_type: str):
+    if not sync_lock.acquire(blocking=False):
+        return
+    try:
+        run_full_sync(trigger_type=trigger_type)
+    finally:
+        sync_lock.release()
+
+
 # Scheduler: hər 3 saatdan bir işə düşsün
 scheduler = BackgroundScheduler()
-scheduler.add_job(func=run_full_sync, trigger="interval", hours=3, id="iptv_3h_sync", replace_existing=True)
+scheduler.add_job(func=lambda: _background_sync("Avtomatik (3 saatlıq)"), trigger="interval", hours=3, id="iptv_3h_sync", replace_existing=True)
 scheduler.start()
 
 
@@ -572,8 +585,14 @@ def sync_now():
         return redirect(url_for("login"))
     if request.method == "GET":
         return redirect(url_for("index"))
-    run_full_sync(trigger_type="Əl ilə başladıldı")
-    flash("Bütün mənbələr tarandı, kanallar yoxlanıldı və hesabat Telegram-a göndərildi!", "success")
+
+    if sync_lock.locked():
+        flash("Yeniləmə artıq arxa fonda davam edir, bir qədər sonra səhifəni yenilə.", "success")
+        return redirect(url_for("index"))
+
+    t = threading.Thread(target=_background_sync, args=("Əl ilə başladıldı",), daemon=True)
+    t.start()
+    flash("Yeniləmə arxa fonda başladıldı! Bitəndə hesabat Telegram-a gələcək və səhifədə görünəcək.", "success")
     return redirect(url_for("index"))
 
 
