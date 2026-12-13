@@ -334,10 +334,10 @@ def run_full_sync(trigger_type="Avtomatik (3 saatlıq)"):
                     if ch in broken_list:
                         broken_list.remove(ch)
 
-        # 3. Bazada olmayan yeni URL-ləri (limit daxilində) paralel yoxlayıb əlavə et
+        # 3. Bazada olmayan bütün yeni URL-ləri filtrsiz bazaya əlavə et
         existing_urls = {(c.stream_url or "").strip() for c in Channel.query.all()}
         seen_batch_urls = set()
-        candidate_new_items = []
+        newly_added_list = []
 
         for item in all_fetched_items:
             u = item["url"]
@@ -345,30 +345,22 @@ def run_full_sync(trigger_type="Avtomatik (3 saatlıq)"):
                 continue
             seen_batch_urls.add(u)
             n_name = normalize_name(item["name"]) or re.sub(r"[^a-z0-9]", "", item["name"].lower())[:120]
-            candidate_new_items.append((n_name, item))
-            if len(candidate_new_items) >= MAX_NEW_STREAM_CHECKS:
-                break
 
-        new_url_status = check_urls_parallel([item["url"] for _, item in candidate_new_items])
-        newly_added_list = []
-
-        for n_name, item in candidate_new_items:
-            if new_url_status.get(item["url"], False):
-                new_ch = Channel(
-                    name=item["name"],
-                    norm_name=n_name,
-                    group_title=item["group"] or "Ümumi",
-                    logo=item["logo"] or "",
-                    stream_url=item["url"],
-                    source_origin=item["origin"],
-                    is_manual=False,
-                    is_working=True,
-                    last_checked=now_str
-                )
-                db.session.add(new_ch)
-                existing_urls.add(item["url"])
-                newly_added_list.append((item["name"], item["url"]))
-                working_list.append(new_ch)
+            new_ch = Channel(
+                name=item["name"],
+                norm_name=n_name,
+                group_title=item["group"] or "Ümumi",
+                logo=item["logo"] or "",
+                stream_url=u,
+                source_origin=item["origin"],
+                is_manual=False,
+                is_working=True,
+                last_checked=now_str
+            )
+            db.session.add(new_ch)
+            existing_urls.add(u)
+            newly_added_list.append((item["name"], u))
+            working_list.append(new_ch)
 
         db.session.commit()
 
