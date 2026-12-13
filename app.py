@@ -25,7 +25,7 @@ TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 PLAYLIST_HEADER_TITLE = os.environ.get("PLAYLIST_TITLE", "ORXAN USTA 0508932436")
 
 # Yeni kanalların yoxlama limitləri
-MAX_NEW_STREAM_CHECKS = int(os.environ.get("MAX_NEW_STREAM_CHECKS", "600"))
+MAX_NEW_STREAM_CHECKS = int(os.environ.get("MAX_NEW_STREAM_CHECKS", "950"))
 STREAM_CHECK_TIMEOUT = float(os.environ.get("STREAM_CHECK_TIMEOUT", "4"))
 
 # Verilənlər bazası (Render PostgreSQL və ya lokal SQLite)
@@ -69,7 +69,7 @@ class Channel(db.Model):
     stream_url = db.Column(db.Text, nullable=False)
     source_origin = db.Column(db.String(150), default="Əl ilə")
     is_manual = db.Column(db.Boolean, default=False)
-    is_working = db.Boolean, default=True)
+    is_working = db.Column(db.Boolean, default=True)
     last_checked = db.Column(db.String(50), default="-")
 
 
@@ -141,7 +141,7 @@ def check_stream_working(stream_url: str, timeout: float = STREAM_CHECK_TIMEOUT)
         return False
 
 
-def check_urls_parallel(urls: list[str], max_workers: int = 20) -> dict[str, bool]:
+def check_urls_parallel(urls: list[str], max_workers: int = 24) -> dict[str, bool]:
     results = {}
     unique_urls = list(dict.fromkeys([u.strip() for u in urls if u and u.strip()]))
     if not unique_urls:
@@ -469,7 +469,8 @@ def index():
 
 @app.route("/playlist.m3u")
 def playlist_m3u():
-    only_working = request.args.get("all") != "1"
+    # Bütün kanalları qaytar; yalnız islək olanları istəsən ?only_working=1 yaz
+    only_working = request.args.get("only_working") == "1"
     query = Channel.query
     if only_working:
         query = query.filter_by(is_working=True)
@@ -488,7 +489,7 @@ def playlist_m3u():
     m3u_text = "\n".join(output)
     return Response(
         m3u_text,
-        mimetype="audio/x-mpegurl; charset=utf-8",
+        mimetype="text/plain; charset=utf-8",
         headers={"Content-Disposition": "inline; filename=playlist.m3u"}
     )
 
