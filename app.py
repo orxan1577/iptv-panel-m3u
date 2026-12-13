@@ -24,8 +24,8 @@ TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 # M3U Başlıq ayarları
 PLAYLIST_HEADER_TITLE = os.environ.get("PLAYLIST_TITLE", "ORXAN USTA 0508932436")
 
-# Render pulsuz planında vaxt/yaddaş limitinə düşməmək üçün yoxlama limitləri
-MAX_NEW_STREAM_CHECKS = int(os.environ.get("MAX_NEW_STREAM_CHECKS", "150"))
+# Yeni kanalların yoxlama limitləri
+MAX_NEW_STREAM_CHECKS = int(os.environ.get("MAX_NEW_STREAM_CHECKS", "600"))
 STREAM_CHECK_TIMEOUT = float(os.environ.get("STREAM_CHECK_TIMEOUT", "4"))
 
 # Verilənlər bazası (Render PostgreSQL və ya lokal SQLite)
@@ -69,7 +69,7 @@ class Channel(db.Model):
     stream_url = db.Column(db.Text, nullable=False)
     source_origin = db.Column(db.String(150), default="Əl ilə")
     is_manual = db.Column(db.Boolean, default=False)
-    is_working = db.Column(db.Boolean, default=True)
+    is_working = db.Boolean, default=True)
     last_checked = db.Column(db.String(50), default="-")
 
 
@@ -90,7 +90,7 @@ def normalize_name(name: str) -> str:
     s = name.lower().strip()
     replacements = {
         "ə": "e", "ı": "i", "ö": "o", "ü": "u",
-        "ş": "s", "ç": "c", "ğ": "g", "tv": ""
+        "ş": "s", "ç": "c", "ğ": "g"
     }
     for k, v in replacements.items():
         s = s.replace(k, v)
@@ -125,13 +125,15 @@ def check_stream_working(stream_url: str, timeout: float = STREAM_CHECK_TIMEOUT)
         r = requests.get(stream_url, headers=HEADERS, timeout=timeout, verify=False, stream=True)
         status = r.status_code
         if status in (200, 206, 301, 302):
-            content_sample = ""
-            for chunk in r.iter_content(chunk_size=512, decode_unicode=True):
+            has_bytes = False
+            for chunk in r.iter_content(chunk_size=512):
                 if chunk:
-                    content_sample += str(chunk)
+                    has_bytes = True
                     break
             r.close()
-            if "#EXTM3U" in content_sample or "#EXT-X-" in content_sample or status in (200, 206):
+            if status in (200, 206) and has_bytes:
+                return True
+            if status in (301, 302):
                 return True
         r.close()
         return False
@@ -139,9 +141,9 @@ def check_stream_working(stream_url: str, timeout: float = STREAM_CHECK_TIMEOUT)
         return False
 
 
-def check_urls_parallel(urls: list[str], max_workers: int = 12) -> dict[str, bool]:
+def check_urls_parallel(urls: list[str], max_workers: int = 20) -> dict[str, bool]:
     results = {}
-    unique_urls = list(dict.fromkeys([u for u in urls if u]))
+    unique_urls = list(dict.fromkeys([u.strip() for u in urls if u and u.strip()]))
     if not unique_urls:
         return results
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -213,7 +215,7 @@ def extract_m3u8_from_page(page_url: str, depth: int = 0) -> str | None:
 def scrape_website_channels(site_url: str, origin_name: str):
     results = []
     try:
-        r = requests.get(site_url, headers=HEADERS, timeout=12, verify=False)
+        r = requests.get(site_url, headers=HEADERS, timeout=15, verify=False)
         text = r.text
 
         if "#EXTINF" in text:
@@ -254,7 +256,7 @@ def scrape_website_channels(site_url: str, origin_name: str):
                 logo = urllib.parse.urljoin(site_url, img["src"]) if img and img.get("src") else ""
                 candidate_links.append((label, full_url, logo))
 
-        for label, ch_page, logo in candidate_links[:35]:
+        for label, ch_page, logo in candidate_links[:40]:
             m3u8_link = extract_m3u8_from_page(ch_page)
             if m3u8_link:
                 results.append({
@@ -284,11 +286,16 @@ def run_full_sync(trigger_type="Avtomatik (3 saatlıq)"):
             src.last_checked = now_str
             src.found_count = len(items)
             for item in items:
-                n_name = normalize_name(item["name"])
-                if not n_name:
+                clean_url = (item.get("url") or "").strip()
+                clean_name = (item.get("name") or "").strip()
+                if not clean_url or not clean_name:
                     continue
+                item["url"] = clean_url
+                item["name"] = clean_name
+                n_name = normalize_name(clean_name)
                 all_fetched_items.append(item)
-                pool_by_norm.setdefault(n_name, []).append(item)
+                if n_name:
+                    pool_by_norm.setdefault(n_name, []).append(item)
 
         db.session.commit()
 
@@ -327,16 +334,17 @@ def run_full_sync(trigger_type="Avtomatik (3 saatlıq)"):
                     if ch in broken_list:
                         broken_list.remove(ch)
 
-        # 3. Yeni kanalları (limit daxilində) paralel yoxlayıb bazaya əlavə et
-        existing_norms = {normalize_name(c.name) for c in Channel.query.all()}
-        seen_batch_norms = set()
+        # 3. Bazada olmayan yeni URL-ləri (limit daxilində) paralel yoxlayıb əlavə et
+        existing_urls = {(c.stream_url or "").strip() for c in Channel.query.all()}
+        seen_batch_urls = set()
         candidate_new_items = []
 
         for item in all_fetched_items:
-            n_name = normalize_name(item["name"])
-            if not n_name or n_name in existing_norms or n_name in seen_batch_norms:
+            u = item["url"]
+            if not u or u in existing_urls or u in seen_batch_urls:
                 continue
-            seen_batch_norms.add(n_name)
+            seen_batch_urls.add(u)
+            n_name = normalize_name(item["name"]) or re.sub(r"[^a-z0-9]", "", item["name"].lower())[:120]
             candidate_new_items.append((n_name, item))
             if len(candidate_new_items) >= MAX_NEW_STREAM_CHECKS:
                 break
@@ -358,7 +366,7 @@ def run_full_sync(trigger_type="Avtomatik (3 saatlıq)"):
                     last_checked=now_str
                 )
                 db.session.add(new_ch)
-                existing_norms.add(n_name)
+                existing_urls.add(item["url"])
                 newly_added_list.append((item["name"], item["url"]))
                 working_list.append(new_ch)
 
